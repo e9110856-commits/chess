@@ -1,0 +1,8 @@
+# ключи и локальные файлы
+.env
+*.key
+chess-cfg.json
+
+# системный мусор
+.DS_Store
+Thumbs.db
