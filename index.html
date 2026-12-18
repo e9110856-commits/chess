@@ -454,6 +454,7 @@ function parsePGN(text) {
       continue;
     }
     if (tok.charAt(0) === ";") continue;
+    if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok)) continue;
     let t = tok.replace(/\$\d+/g, "").replace(/[!?]+/g, "");
     t = t.replace(/^\.+/, "").replace(/^\d+\.*/, "").replace(/\.+$/, "");
     t = t.replace(/0-0-0/g, "O-O-O").replace(/0-0/g, "O-O");
