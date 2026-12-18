@@ -105,6 +105,9 @@ textarea{min-height:120px;resize:vertical;font-family:ui-monospace,Menlo,monospa
   <input id="sf" placeholder="если встроенные адреса не открываются" autocapitalize="off" spellcheck="false">
   <div style="height:12px"></div>
   <button class="primary" id="save">Сохранить</button>
+  <div style="height:8px"></div>
+  <button class="ghost" id="diag" style="width:100%">Проверить движок</button>
+  <div id="diagOut" style="font-family:ui-monospace,monospace;font-size:11px;color:var(--dim);white-space:pre-wrap;max-height:180px;overflow:auto;margin-top:8px"></div>
 </section>
 
 <section class="panel">
@@ -197,6 +200,17 @@ function fillSettings() {
 }
 fillSettings();
 $("#gear").onclick = () => $("#settings").classList.toggle("open");
+$("#diag").onclick = async () => {
+  const out = $("#diagOut");
+  out.textContent = "Проверяю…";
+  engineLog = [];
+  try {
+    await initEngine();
+    out.textContent = "Движок загружен.\n\nПоследние строки от движка:\n" + (engineLog.slice(-15).join("\n") || "(пусто)");
+  } catch (e) {
+    out.textContent = "ОШИБКА: " + (e.message || e) + "\n\nЛог движка:\n" + (engineLog.slice(-15).join("\n") || "(пусто)");
+  }
+};
 $("#save").onclick = () => {
   for (const k of Object.keys(DEFAULTS)) { const el = $("#" + k); if (el) cfg[k] = el.value.trim(); }
   const toSave = {};
@@ -220,11 +234,14 @@ try {
 } catch (e) {}
 
 /* ---------- движок ---------- */
-let worker = null, listeners = [];
-function waitLine(test, ms) {
+let worker = null, listeners = [], engineLog = [];
+function waitLine(test, ms, what) {
   return new Promise((res, rej) => {
     const rm = () => { listeners = listeners.filter(x => x !== f); };
-    const t = setTimeout(() => { rm(); rej(new Error("timeout")); }, ms || 60000);
+    const t = setTimeout(() => {
+      rm();
+      rej(new Error("timeout: " + (what || "движок не ответил") + " за " + Math.round((ms || 60000) / 1000) + " с"));
+    }, ms || 60000);
     const f = l => { if (test(l)) { rm(); clearTimeout(t); res(l); } };
     listeners.push(f);
   });
@@ -242,15 +259,18 @@ async function initEngine() {
       const w = new Worker(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
       w.onmessage = e => {
         const line = typeof e.data === "string" ? e.data : String(e.data);
+        engineLog.push(line);
+        if (engineLog.length > 200) engineLog.shift();
         listeners.slice().forEach(f => f(line));
       };
-      w.onerror = e => { console.warn("worker error", e); };
+      w.onerror = e => {
+        engineLog.push("WORKER ERROR: " + (e.message || "unknown"));
+        console.warn("worker error", e);
+      };
       worker = w;
-      const ok = waitLine(l => l.indexOf("uciok") === 0, 20000);
+      const ok = waitLine(l => l.indexOf("uciok") === 0, 20000, "движок не прислал uciok");
       w.postMessage("uci");
       await ok;
-      w.postMessage("setoption name Hash value 32");
-      w.postMessage("setoption name Threads value 1");
       return;
     } catch (e) {
       lastErr = e;
@@ -273,7 +293,7 @@ async function evalFen(fen, depth, movetime) {
         l.indexOf("lowerbound") < 0 && l.indexOf("upperbound") < 0) last = l;
   };
   listeners.push(collect);
-  const done = waitLine(l => l.indexOf("bestmove") === 0, 240000);
+  const done = waitLine(l => l.indexOf("bestmove") === 0, 240000, "движок не прислал bestmove");
   worker.postMessage("position fen " + fen);
   worker.postMessage("go depth " + depth + " movetime " + movetime);
   let bm;
@@ -570,7 +590,7 @@ $("#go").onclick = async () => {
   try {
     await initEngine();
     worker.postMessage("ucinewgame");
-    const rdy = waitLine(l => l.indexOf("readyok") === 0, 10000);
+    const rdy = waitLine(l => l.indexOf("readyok") === 0, 10000, "движок не ответил на isready");
     worker.postMessage("isready"); await rdy;
 
     const fens = [hist[0].fenBefore];
