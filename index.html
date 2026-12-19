@@ -914,7 +914,7 @@ function renderList() {
 }
 
 /* ---------- ИИ ---------- */
-async function callApi(prompt) {
+async function callApi(prompt, maxTokens) {
   if (!cfg.key) throw new Error("Укажи API-ключ в настройках.");
   const url = cfg.base.replace(/\/+$/, "") + "/chat/completions";
   const r = await fetch(url, {
@@ -923,6 +923,7 @@ async function callApi(prompt) {
     body: JSON.stringify({
       model: cfg.model,
       temperature: 0.3,
+      max_tokens: maxTokens || 2000,
       messages: [{ role: "user", content: prompt }]
     })
   });
@@ -935,10 +936,24 @@ async function callApi(prompt) {
   c = (c || "").trim();
   if (!c) {
     const fr = ch && ch.finish_reason;
-    throw new Error("Модель вернула пустой ответ" + (fr ? " (finish_reason: " + fr + ")" : "") +
-      ". Попробуй другую модель в настройках — например, без режима рассуждений.");
+    const err = new Error("пусто" + (fr ? " (" + fr + ")" : ""));
+    err.empty = true;
+    err.finish = fr;
+    throw err;
   }
   return c;
+}
+async function askAi(prompt, shortPrompt) {
+  try {
+    return await callApi(prompt, 2000);
+  } catch (e) {
+    if (!e.empty) throw e;
+    if (shortPrompt) {
+      try { return await callApi(shortPrompt, 3000); } catch (e2) { if (!e2.empty) throw e2; }
+    }
+    throw new Error("Модель вернула пустой ответ" + (e.finish ? " (finish_reason: " + e.finish + ")" : "") +
+      ". Смени модель в настройках на ту, что без режима рассуждений — например openai/gpt-4o-mini или google/gemini-2.0-flash.");
+  }
 }
 async function explainMove(p, btn, out) {
   const who = p.color === "w" ? "белые" : "чёрные";
@@ -955,7 +970,7 @@ async function explainMove(p, btn, out) {
     "Лучший ответ соперника после сыгранного хода: " + (p.pvAfter.join(" ") || "—");
   btn.disabled = true; out.className = "expl"; out.textContent = "Думаю…";
   try {
-    out.textContent = await callApi(prompt);
+    out.textContent = await askAi(prompt);
   } catch (e) {
     out.className = "expl err";
     out.textContent = "Не вышло: " + (e.message || e) +
@@ -982,9 +997,16 @@ async function explainGame(btn, out) {
     "Чёрные: неточностей " + cB.inacc + ", ошибок " + cB.mistake + ", зевков " + cB.blunder + "\n" +
     (times ? "Время белых: " + fmtTime(times.w.total) + ", чёрных: " + fmtTime(times.b.total) + "\n" : "") +
     "Крупнейшие ошибки:\n" + (errs.length ? errs.join("\n") : "нет");
+  const shortPrompt =
+    "Ты шахматный тренер. Разбери партию по-русски, 5 предложений, без вступлений. " +
+    "Кто играл сильнее, главная проблема каждого, 2 совета на тренировку.\n" +
+    "Точность: белые " + (accW == null ? "—" : accW.toFixed(1) + "%") + ", чёрные " + (accB == null ? "—" : accB.toFixed(1) + "%") + ".\n" +
+    "Белые: неточностей " + cW.inacc + ", ошибок " + cW.mistake + ", зевков " + cW.blunder + ".\n" +
+    "Чёрные: неточностей " + cB.inacc + ", ошибок " + cB.mistake + ", зевков " + cB.blunder + ".\n" +
+    "Дебют: " + (opening ? opening.name : "не определён") + ". Ходов: " + Math.ceil(plies.length / 2) + ".";
   btn.disabled = true; out.className = "expl"; out.textContent = "Думаю…";
   try {
-    out.textContent = await callApi(prompt);
+    out.textContent = await askAi(prompt, shortPrompt);
   } catch (e) {
     out.className = "expl err";
     out.textContent = "Не вышло: " + (e.message || e);
